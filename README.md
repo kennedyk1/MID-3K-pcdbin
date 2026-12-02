@@ -4,6 +4,10 @@
 
 This repository contains the original uncompressed LiDAR messages used to produce the MID-3K depth and intensity modalities.
 
+## Interactive viewer
+
+[Open the bilateral-filter viewer](https://kennedyk1.github.io/MID-3K-pcdbin/bilateral-filter.html) to compare the RGB frame with sparse and filtered Range, Intensity, Reflectivity, and Ambient projections.
+
 ## Repository contents
 
 | Path | Format | Count | Size | Description |
