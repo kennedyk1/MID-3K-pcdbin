@@ -8,7 +8,7 @@ This repository contains the original uncompressed LiDAR messages used to produc
 
 | Path | Format | Count | Size | Description |
 | --- | --- | ---: | ---: | --- |
-| `pcd_bin/` | ROS 1 serialized `sensor_msgs/PointCloud2` (`.bin`) | 3,083 | 19,397,203,195 bytes | Original Ouster point-cloud messages |
+| `pcdbin/` | ROS 1 serialized `sensor_msgs/PointCloud2` (`.bin`) | 3,083 | 19,397,203,195 bytes | Original Ouster point-cloud messages |
 
 Every file stem matches its associated RGB, Thermal, Depth, and Intensity-label frame in the MID-3K dataset.
 
