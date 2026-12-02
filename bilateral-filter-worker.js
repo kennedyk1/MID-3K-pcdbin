@@ -87,10 +87,15 @@ function readPointCloud2(buffer) {
     throw new Error("Invalid PointCloud2 point layout.");
   }
 
-  const coordinates = ["x", "y", "z"].map(name => fields.find(field => field.name === name));
-  if (coordinates.some(field => !field || field.datatype !== 7 || field.count !== 1 ||
-      field.offset + 4 > pointStep)) {
-    throw new Error("Expected float32 x, y, z PointCloud2 fields.");
+  const fieldTypes = { x: 7, y: 7, z: 7, intensity: 7, reflectivity: 4, ambient: 4 };
+  const fieldOffsets = {};
+  for (const [name, datatype] of Object.entries(fieldTypes)) {
+    const field = fields.find(candidate => candidate.name === name);
+    const size = datatype === 7 ? 4 : 2;
+    if (!field || field.datatype !== datatype || field.count !== 1 || field.offset + size > pointStep) {
+      throw new Error(`Expected ${name} in the PointCloud2 fields.`);
+    }
+    fieldOffsets[name] = field.offset;
   }
 
   return {
@@ -99,7 +104,7 @@ function readPointCloud2(buffer) {
     pointStep,
     rowStep,
     payloadOffset,
-    xyzOffsets: coordinates.map(field => field.offset),
+    fieldOffsets,
     data,
   };
 }
@@ -129,10 +134,40 @@ function agreesWithInverseLens(dx, dy, x, y, D) {
   return Math.abs(rx - x) <= 1e-5 && Math.abs(ry - y) <= 1e-5;
 }
 
+const modalityNames = ["range", "intensity", "reflectivity", "ambient"];
+const modalities = new Set(modalityNames);
+
+function assertModality(modality) {
+  if (!modalities.has(modality)) {
+    throw new Error("Unsupported LiDAR modality.");
+  }
+}
+
+function valueFor(point, modality) {
+  return point[modality];
+}
+
+function sparseFor(frame, modality) {
+  assertModality(modality);
+  const sparse = new Float32Array(frame.width * frame.height).fill(NaN);
+  let previousPixel = -1;
+  for (const point of frame.projected) {
+    if (point.pixel === previousPixel) continue;
+    previousPixel = point.pixel;
+    const value = valueFor(point, modality);
+    if (Number.isFinite(value)) sparse[point.pixel] = value;
+  }
+  return sparse;
+}
+
+function sparseMaps(frame) {
+  return Object.fromEntries(modalityNames.map(modality => [modality, sparseFor(frame, modality)]));
+}
+
 function prepareFrame(cloud, calibration) {
   const pointCloud = readPointCloud2(cloud);
   const { height: cloudHeight, width: cloudWidth, pointStep, rowStep, payloadOffset,
-    xyzOffsets: [ix, iy, iz], data } = pointCloud;
+    fieldOffsets: { x: ix, y: iy, z: iz, intensity: ii, reflectivity: ir, ambient: ia }, data } = pointCloud;
   const { width, height, K, D, transform: [a, b, c] } = calibration;
   const [fx, , cx] = K[0];
   const [, fy, cy] = K[1];
@@ -147,6 +182,10 @@ function prepareFrame(cloud, calibration) {
       const z = data.getFloat32(offset + iz, true);
       const range = Math.hypot(x, y, z);
       if (!Number.isFinite(range) || range <= 0) continue;
+      const intensity = data.getFloat32(offset + ii, true);
+      const reflectivity = data.getUint16(offset + ir, true);
+      const ambient = data.getUint16(offset + ia, true);
+      if (!Number.isFinite(intensity)) continue;
       const depth = c[0] * x + c[1] * y + c[2] * z + c[3];
       if (depth <= 0) continue;
       const nx = (a[0] * x + a[1] * y + a[2] * z + a[3]) / depth;
@@ -159,18 +198,19 @@ function prepareFrame(cloud, calibration) {
       if (!(u >= -0.5 && u < width - 0.5 && v >= -0.5 && v < height - 0.5)) continue;
       if (hasDistortion && !agreesWithInverseLens(dx, dy, nx, ny, D)) continue;
       const pixel = Math.floor(v + 0.5) * width + Math.floor(u + 0.5);
-      projected.push({ u, v, depth, pixel, range: Math.fround(range) });
+      projected.push({ u, v, depth, pixel, range: Math.fround(range), intensity: Math.fround(intensity), reflectivity, ambient });
     }
   }
 
   projected.sort((first, second) => first.pixel - second.pixel || first.depth - second.depth);
-  const sparse = new Float32Array(width * height).fill(NaN);
-  const offsets = new Uint32Array(sparse.length + 1);
+  const offsets = new Uint32Array(width * height + 1);
   for (const point of projected) {
-    if (offsets[point.pixel + 1]++ === 0) sparse[point.pixel] = point.range;
+    offsets[point.pixel + 1]++;
   }
   for (let i = 1; i < offsets.length; i++) offsets[i] += offsets[i - 1];
-  return { width, height, projected, offsets, sparse };
+  const frame = { width, height, projected, offsets };
+  frame.rangeSparse = sparseFor(frame, "range");
+  return frame;
 }
 
 function selectCluster(neighbours, jumpThreshold, minClusterPoints, ratioThreshold) {
@@ -204,9 +244,9 @@ function selectCluster(neighbours, jumpThreshold, minClusterPoints, ratioThresho
 }
 
 function densify(frame, { windowSize, jumpThreshold, minClusterPoints, ratioThreshold }) {
-  const { width, height, projected, offsets, sparse } = frame;
+  const { width, height, projected, offsets, rangeSparse } = frame;
   const radius = Math.floor(windowSize / 2);
-  const dense = new Float32Array(sparse.length).fill(NaN);
+  const dense = Object.fromEntries(modalityNames.map(modality => [modality, new Float32Array(rangeSparse.length).fill(NaN)]));
   const neighbours = [];
   const byRange = (first, second) => first.range - second.range;
   for (let y = 0; y < height; y++) {
@@ -225,8 +265,11 @@ function densify(frame, { windowSize, jumpThreshold, minClusterPoints, ratioThre
       neighbours.sort(byRange);
       const [start, end] = selectCluster(neighbours, jumpThreshold, minClusterPoints, ratioThreshold);
       const pixel = y * width + x;
-      const reference = Number.isNaN(sparse[pixel]) ? neighbours[0].range : sparse[pixel];
-      let sum = 0;
+      const reference = Number.isNaN(rangeSparse[pixel]) ? neighbours[0].range : rangeSparse[pixel];
+      let rangeSum = 0;
+      let intensitySum = 0;
+      let reflectivitySum = 0;
+      let ambientSum = 0;
       let weights = 0;
       for (let n = start; n < end; n++) {
         const point = neighbours[n];
@@ -235,10 +278,18 @@ function densify(frame, { windowSize, jumpThreshold, minClusterPoints, ratioThre
         const spatialWeight = 1 / (1 + Math.sqrt(dx * dx + dy * dy));
         const rangeWeight = 1 / (1 + Math.abs(reference - point.range));
         const weight = spatialWeight * rangeWeight;
-        sum += point.range * weight;
+        rangeSum += point.range * weight;
+        intensitySum += point.intensity * weight;
+        reflectivitySum += point.reflectivity * weight;
+        ambientSum += point.ambient * weight;
         weights += weight;
       }
-      if (weights > 0) dense[pixel] = sum / weights;
+      if (weights > 0) {
+        dense.range[pixel] = rangeSum / weights;
+        dense.intensity[pixel] = intensitySum / weights;
+        dense.reflectivity[pixel] = reflectivitySum / weights;
+        dense.ambient[pixel] = ambientSum / weights;
+      }
     }
   }
   return dense;
@@ -250,11 +301,11 @@ self.onmessage = ({ data }) => {
     const start = performance.now();
     if (data.type === "prepare") {
       frame = prepareFrame(data.cloud, parseCalibration(data.calibration));
-      const sparse = frame.sparse.slice();
-      self.postMessage({ type: "sparse", width: frame.width, height: frame.height, count: frame.projected.length, sparse }, [sparse.buffer]);
+      const sparse = sparseMaps(frame);
+      self.postMessage({ type: "sparse", width: frame.width, height: frame.height, count: frame.projected.length, sparse }, modalityNames.map(modality => sparse[modality].buffer));
     } else if (data.type === "densify" && frame) {
       const dense = densify(frame, data.settings);
-      self.postMessage({ type: "dense", revision: data.revision, elapsed: performance.now() - start, dense }, [dense.buffer]);
+      self.postMessage({ type: "dense", revision: data.revision, elapsed: performance.now() - start, dense }, modalityNames.map(modality => dense[modality].buffer));
     }
   } catch (error) {
     self.postMessage({ type: "error", message: error.message });

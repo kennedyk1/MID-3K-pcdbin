@@ -62,12 +62,13 @@
     .background select { appearance: none; min-height: 2rem; padding: .2rem 1.65rem .2rem .55rem; color: #edf2f7; }
     .background::after { content: ""; position: absolute; inset-inline-end: .65rem; inset-block-start: 50%; width: .35rem; height: .35rem; border: solid currentColor; border-width: 0 1px 1px 0; transform: translateY(-65%) rotate(45deg); pointer-events: none; }
     .image { aspect-ratio: 5 / 4; background: #12161a; }
-    #sparse-image { background: black; }
+    .sparse-image { background: black; }
     .image > * { display: block; width: 100%; height: 100%; object-fit: contain; }
-    .legend { margin-top: .75rem; flex-wrap: wrap; color: var(--muted); font-size: .875rem; }
-    #gradient { width: clamp(6rem, 20vw, 13rem); height: .6rem; border-radius: .25rem; }
+    .legends { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem .75rem; margin-top: .75rem; }
+    .legend { flex-wrap: wrap; color: var(--muted); font-size: .875rem; }
+    .legend canvas { width: clamp(6rem, 20vw, 13rem); height: .6rem; border-radius: .25rem; }
     @media (43rem < width < 66rem) { .card-title { min-height: 4.8rem; } }
-    @media (max-width: 54rem) { fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 54rem) { fieldset, .legends { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     @media (max-width: 43rem) { .grid { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -88,6 +89,12 @@
         <input id="frame-number" type="number" inputmode="numeric" min="1" step="1" required disabled>
         <button id="frame-go" type="submit" disabled>Go</button>
       </form>
+      <label class="background">Sparse background
+        <select id="sparse-background" aria-label="Sparse LiDAR background">
+          <option value="black">Black</option>
+          <option value="white">White</option>
+        </select>
+      </label>
       <label class="viridis"><input id="viridis" type="checkbox" checked autocomplete="off"> Show Viridis Colormap</label>
     </div>
 
@@ -98,7 +105,7 @@
         <input id="window-size" type="range" min="1" max="31" step="2" value="13">
       </div>
       <div>
-        <div class="slider-label"><label for="jump-threshold">Jump threshold</label><output id="jump-value" for="jump-threshold">0.080</output></div>
+        <div class="slider-label"><label for="jump-threshold">Range edge threshold</label><output id="jump-value" for="jump-threshold">0.080</output></div>
         <input id="jump-threshold" type="range" min="0" max="0.4" step="0.005" value="0.08">
       </div>
       <div>
@@ -119,24 +126,43 @@
         <div class="image"><img id="rgb" alt="RGB image for the current frame" hidden></div>
       </section>
       <section class="card">
-        <div class="card-title">
-          <h2>Sparse Range LiDAR</h2>
-          <label class="background">Background
-            <select id="sparse-background" aria-label="Sparse Range LiDAR background">
-              <option value="black">Black</option>
-              <option value="white">White</option>
-            </select>
-          </label>
-        </div>
-        <div class="image" id="sparse-image"><canvas id="sparse" role="img" aria-label="Sparse LiDAR range projected onto the RGB frame" hidden></canvas></div>
+        <div class="card-title"><h2>Sparse Range</h2></div>
+        <div class="image sparse-image"><canvas id="sparse-range" role="img" aria-label="Sparse radial range projected onto the RGB frame" hidden></canvas></div>
       </section>
       <section class="card">
-        <div class="card-title"><h2>Bilateral Filter</h2></div>
-        <div class="image"><canvas id="dense" role="img" aria-label="Range densified with the Bilateral Filter" hidden></canvas></div>
+        <div class="card-title"><h2>Bilateral Filter · Range</h2></div>
+        <div class="image"><canvas id="dense-range" role="img" aria-label="Radial range densified with the Bilateral Filter" hidden></canvas></div>
+      </section>
+      <section class="card">
+        <div class="card-title"><h2>Sparse Intensity</h2></div>
+        <div class="image sparse-image"><canvas id="sparse-intensity" role="img" aria-label="Sparse intensity projected onto the RGB frame" hidden></canvas></div>
+      </section>
+      <section class="card">
+        <div class="card-title"><h2>Bilateral Filter · Intensity</h2></div>
+        <div class="image"><canvas id="dense-intensity" role="img" aria-label="Intensity densified with the Bilateral Filter" hidden></canvas></div>
+      </section>
+      <section class="card">
+        <div class="card-title"><h2>Sparse Reflectivity</h2></div>
+        <div class="image sparse-image"><canvas id="sparse-reflectivity" role="img" aria-label="Sparse reflectivity projected onto the RGB frame" hidden></canvas></div>
+      </section>
+      <section class="card">
+        <div class="card-title"><h2>Bilateral Filter · Reflectivity</h2></div>
+        <div class="image"><canvas id="dense-reflectivity" role="img" aria-label="Reflectivity densified with the Bilateral Filter" hidden></canvas></div>
+      </section>
+      <section class="card">
+        <div class="card-title"><h2>Sparse Ambient</h2></div>
+        <div class="image sparse-image"><canvas id="sparse-ambient" role="img" aria-label="Sparse ambient value projected onto the RGB frame" hidden></canvas></div>
+      </section>
+      <section class="card">
+        <div class="card-title"><h2>Bilateral Filter · Ambient</h2></div>
+        <div class="image"><canvas id="dense-ambient" role="img" aria-label="Ambient value densified with the Bilateral Filter" hidden></canvas></div>
       </section>
     </div>
-    <div id="legend" class="legend" hidden>
-      <span>Shared range scale</span><span id="low"></span><canvas id="gradient" width="256" height="1" aria-hidden="true"></canvas><span id="high"></span>
+    <div id="legends" class="legends" hidden>
+      <div class="legend"><span>Range</span><span id="range-low"></span><canvas id="range-gradient" width="256" height="1" aria-hidden="true"></canvas><span id="range-high"></span></div>
+      <div class="legend"><span>Intensity</span><span id="intensity-low"></span><canvas id="intensity-gradient" width="256" height="1" aria-hidden="true"></canvas><span id="intensity-high"></span></div>
+      <div class="legend"><span>Reflectivity</span><span id="reflectivity-low"></span><canvas id="reflectivity-gradient" width="256" height="1" aria-hidden="true"></canvas><span id="reflectivity-high"></span></div>
+      <div class="legend"><span>Ambient</span><span id="ambient-low"></span><canvas id="ambient-gradient" width="256" height="1" aria-hidden="true"></canvas><span id="ambient-high"></span></div>
     </div>
   </main>
 
@@ -144,8 +170,6 @@
     const byId = id => document.getElementById(id);
     const rawRoot = "https://raw.githubusercontent.com/kennedyk1/";
     const rgb = byId("rgb");
-    const sparseCanvas = byId("sparse");
-    const denseCanvas = byId("dense");
     const viridis = byId("viridis");
     const background = byId("sparse-background");
     const statusLine = byId("status");
@@ -153,6 +177,15 @@
     const next = byId("next");
     const frameNumber = byId("frame-number");
     const format = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
+    const modalities = [
+      { key: "range", label: "Range", unit: "m", digits: 2 },
+      { key: "intensity", label: "Intensity", unit: "a.u.", digits: 0 },
+      { key: "reflectivity", label: "Reflectivity", unit: "a.u.", digits: 0 },
+      { key: "ambient", label: "Ambient", unit: "a.u.", digits: 0 },
+    ];
+    const sparseCanvases = Object.fromEntries(modalities.map(({ key }) => [key, byId(`sparse-${key}`)]));
+    const denseCanvases = Object.fromEntries(modalities.map(({ key }) => [key, byId(`dense-${key}`)]));
+    const sparseImages = document.querySelectorAll(".sparse-image");
     const palette = Uint8Array.from(atob("RAFURAJWRQRXRQVZRgdaRghcRgpdRgteRw1gRw5hRxBjRxFkRxNlSBRnSBZoSBdpSBhqSBpsSBttSBxuSB1vSB9wSCBxSCFzSCN0SCR1SCV2SCZ3SCh4SCl5Ryp6Ryx6Ry17Ry58Ry99RjB+RjJ+RjN/RjSARTWBRTeBRTiCRDmDRDqDRDuEQz2EQz6FQj+FQkCGQkGGQUKHQUSHQEWIQEaIP0eIP0iJPkmJPkqJPkyKPU2KPU6KPE+KPFCLO1GLO1KLOlOLOlSMOVWMOVaMOFiMOFmMN1qMN1uNNlyNNl2NNV6NNV+NNGCNNGGNM2KNM2ONMmSOMmWOMWaOMWeOMWiOMGmOMGqOL2uOL2yOLm2OLm6OLm+OLXCOLXGOLHGOLHKOLHOOK3SOK3WOKnaOKneOKniOKXmOKXqOKXuOKHyOKH2OJ36OJ3+OJ4COJoGOJoKOJoKOJYOOJYSOJYWOJIaOJIeOI4iOI4mOI4qNIouNIoyNIo2NIY6NIY+NIZCNIZGMIJKMIJKMIJOMH5SMH5WLH5aLH5eLH5iLH5mKH5qKHpuKHpyJHp2JH56JH5+IH6CIH6GIH6GHH6KHIKOGIKSGIaWFIaaFIqeFIqiEI6mDJKqDJauCJayCJq2BJ62BKK6AKa9/KrB/LLF+LbJ9LrN8L7R8MbV7MrZ6NLZ5Nbd5N7h4OLl3Orp2O7t1Pbx0P7xzQL1yQr5xRL9wRsBvSMFuSsFtTMJsTsNrUMRqUsVpVMVoVsZnWMdlWshkXMhjXsliYMpgY8tfZcteZ8xcac1bbM1abs5YcM9Xc9BWddBUd9FTetFRfNJQf9NOgdNNhNRLhtVJidVIi9ZGjtZFkNdDk9dBldhAmNg+m9k8ndk7oNo5oto3pds2qNs0qtwyrdwwsN0vst0ttd4ruN4put4ovd8mwN8lwt8jxeAhyOAgyuEfzeEd0OEc0uIb1eIa2OIZ2uMZ3eMY3+MY4uQY5eQZ5+QZ6uUa7OUb7+Uc8eUd9OYe9uYg+OYh++cj/ecl"), character => character.charCodeAt(0));
     const gray = new Uint8Array(256 * 3);
     for (let i = 0; i < 256; i++) gray.fill(Math.round(40 + i * 215 / 255), i * 3, i * 3 + 3);
@@ -173,6 +206,10 @@
       statusLine.toggleAttribute("data-error", error);
     }
 
+    function formatValue(modality, value) {
+      return new Intl.NumberFormat("en", { maximumFractionDigits: modality.digits }).format(value);
+    }
+
     async function request(url, signal) {
       const response = await fetch(url, { signal });
       if (!response.ok) throw new Error(`${url.split("/").pop()} returned HTTP ${response.status}.`);
@@ -187,8 +224,8 @@
       return [low, high > low ? high : low + 1];
     }
 
-    function drawMap(canvas, values, colors) {
-      const { width, height, scale: [low, high] } = view;
+    function drawMap(canvas, values, [low, high], colors) {
+      const { width, height } = view;
       canvas.width = width;
       canvas.height = height;
       const context = canvas.getContext("2d");
@@ -211,25 +248,29 @@
     function drawMaps() {
       if (!view?.sparse) return;
       const colors = viridis.checked ? palette : gray;
-      drawMap(sparseCanvas, view.sparse, colors);
-      if (view.dense) drawMap(denseCanvas, view.dense, colors);
-      const context = byId("gradient").getContext("2d");
-      const line = context.createImageData(256, 1);
-      for (let i = 0; i < 256; i++) {
-        line.data.set(colors.subarray(i * 3, i * 3 + 3), i * 4);
-        line.data[i * 4 + 3] = 255;
+      for (const modality of modalities) {
+        const { key, unit } = modality;
+        const scale = view.scales[key];
+        drawMap(sparseCanvases[key], view.sparse[key], scale, colors);
+        if (view.dense) drawMap(denseCanvases[key], view.dense[key], scale, colors);
+        const context = byId(`${key}-gradient`).getContext("2d");
+        const line = context.createImageData(256, 1);
+        for (let i = 0; i < 256; i++) {
+          line.data.set(colors.subarray(i * 3, i * 3 + 3), i * 4);
+          line.data[i * 4 + 3] = 255;
+        }
+        context.putImageData(line, 0, 0);
+        byId(`${key}-low`).textContent = `≤ ${formatValue(modality, scale[0])} ${unit}`;
+        byId(`${key}-high`).textContent = `≥ ${formatValue(modality, scale[1])} ${unit}`;
       }
-      context.putImageData(line, 0, 0);
-      byId("low").textContent = `≤ ${format.format(view.scale[0])} m`;
-      byId("high").textContent = `≥ ${format.format(view.scale[1])} m`;
-      byId("legend").hidden = false;
+      byId("legends").hidden = false;
     }
 
     function runFilter() {
       if (!view?.sparse || view.busy || view.completed === revision) return;
       const settings = Object.fromEntries(parameters.map(({ key, input }) => [key, input.valueAsNumber]));
       view.busy = true;
-      setStatus(`${view.name} · Running Bilateral Filter…`);
+      setStatus(`${view.name} · Filtering range, intensity, reflectivity, and ambient…`);
       view.worker.postMessage({ type: "densify", revision, settings });
     }
 
@@ -244,7 +285,9 @@
         current.width = message.width;
         current.height = message.height;
         current.pointCount = message.count;
-        current.scale = scaleFor(message.sparse);
+        current.dense = undefined;
+        for (const canvas of Object.values(denseCanvases)) canvas.hidden = true;
+        current.scales = Object.fromEntries(modalities.map(({ key }) => [key, scaleFor(message.sparse[key])]));
         drawMaps();
         runFilter();
       } else if (message.type === "dense") {
@@ -255,8 +298,8 @@
         }
         current.completed = message.revision;
         current.dense = message.dense;
-        drawMap(denseCanvas, current.dense, viridis.checked ? palette : gray);
-        setStatus(`${current.name} · ${format.format(current.pointCount)} projected points · ${Math.round(message.elapsed)} ms`);
+        drawMaps();
+        setStatus(`${current.name} · ${format.format(current.pointCount)} projected points · 4 modalities · ${Math.round(message.elapsed)} ms`);
       } else if (message.type === "error") {
         current.busy = false;
         setStatus(message.message, true);
@@ -273,7 +316,7 @@
       next.disabled = index + 1 === frames.length;
       frameNumber.value = String(index + 1);
       byId("counter").textContent = `${index + 1} / ${frames.length}`;
-      for (const panel of [rgb, sparseCanvas, denseCanvas, byId("legend")]) panel.hidden = true;
+      for (const panel of [rgb, ...Object.values(sparseCanvases), ...Object.values(denseCanvases), byId("legends")]) panel.hidden = true;
       setStatus(`${current.name} · Loading RGB and raw PointCloud2…`);
       const stem = encodeURIComponent(current.name.slice(0, -4));
       rgb.src = `${rawRoot}MID-3K-rgb/main/images/${stem}.png`;
@@ -295,7 +338,7 @@
       }
     }
 
-    function updateBackground() { byId("sparse-image").style.backgroundColor = background.value; }
+    function updateBackground() { for (const image of sparseImages) image.style.backgroundColor = background.value; }
     background.addEventListener("change", updateBackground);
     updateBackground();
     viridis.addEventListener("change", drawMaps);
